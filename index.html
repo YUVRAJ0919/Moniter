@@ -1570,6 +1570,7 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
       let dbConnected = false;
       let transitionTimeout = null;
       let visitorTickCounter = 0;
+      let pausePullUntil = 0;
 
       function normalizeSupabaseUrl(raw) {
         const clean = (raw || '').trim().replace(/\/+$/, '');
@@ -1660,6 +1661,7 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
       }
 
       function saveState(syncScope = 'full') {
+        pausePullUntil = Date.now() + 3000;
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
         if (!hasSupabaseConfig()) return;
         if (syncScope === 'messages') {
@@ -1701,6 +1703,7 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
 
       async function pullFromSupabase(silent = true) {
         if (!hasSupabaseConfig()) { updateDbStatusUI('local'); return; }
+        if (silent && Date.now() < pausePullUntil) return;
         const url = normalizeSupabaseUrl(state.supabaseUrl);
         const key = state.supabaseAnonKey.trim();
         try {
@@ -3138,7 +3141,7 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
           const delMsg = e.target.closest('[data-delete-msg]');
           if (delMsg && !isVisitorMode) {
             state.messages = (state.messages || []).filter((m) => m.id !== delMsg.dataset.deleteMsg);
-            saveState(); showToast('Message removed', 'info'); renderAll();
+            saveState('messages'); showToast('Message removed', 'info'); renderAll();
             return;
           }
 
@@ -3434,7 +3437,7 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
             try {
               const parsed = JSON.parse(reader.result);
               if (parsed && Array.isArray(parsed.apps)) {
-                state = Object.assign(createDefaultState(), parsed); saveState(); playChime();
+                state = Object.assign(createDefaultState(), parsed); saveState('full'); saveState('messages'); saveState('visitorLog'); playChime();
                 showToast('Imported Skyra backup!', 'success'); renderAll();
               } else showToast('Invalid JSON format', 'warn');
             } catch (err) { showToast('Could not parse JSON', 'warn'); }
