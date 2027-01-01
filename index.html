@@ -760,9 +760,21 @@
                     <p id="liveStudySessionText" class="text-lg sm:text-xl font-extrabold font-mono text-white leading-tight">00:00:00</p>
                   </div>
                 </div>
-                <div class="text-right">
-                  <p class="text-[10px] uppercase tracking-widest font-bold text-cyan-300">Total Study Today</p>
-                  <p id="totalStudyTodayText" class="text-base sm:text-lg font-extrabold font-mono text-cyan-200">00:00:00</p>
+                <div class="flex items-center gap-3">
+                  <div class="text-right">
+                    <p id="activeDateLabel" class="text-[10px] uppercase tracking-widest font-bold text-cyan-300">Total Study Today</p>
+                    <p id="totalStudyTodayText" class="text-base sm:text-lg font-extrabold font-mono text-cyan-200">00:00:00</p>
+                  </div>
+                  <div class="owner-only flex flex-col gap-1.5">
+                    <button id="resetStudyTimerBtn" type="button" title="Reset today's study timer to 00:00:00" class="px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/18 border border-white/15 text-[10px] font-bold text-slate-200 transition flex items-center gap-1 whitespace-nowrap">
+                      <i data-lucide="rotate-ccw" class="w-3 h-3 text-cyan-300"></i>
+                      Reset Study
+                    </button>
+                    <button id="startNewDayBtn" type="button" title="Save Daily Report & reset everything for a fresh new day" class="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-[10px] font-bold text-amber-200 transition flex items-center gap-1 whitespace-nowrap">
+                      <i data-lucide="sunrise" class="w-3 h-3 text-amber-300"></i>
+                      New Day Reset
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1032,6 +1044,31 @@
           </div>
           <div class="relative h-64"><canvas id="hourlyBarChart"></canvas></div>
         </div>
+      </div>
+
+      <!-- Daily Reports Archive & Auto-Reset System -->
+      <div class="holo-panel rounded-3xl p-5 sm:p-6 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-lg sm:text-xl font-extrabold text-white flex items-center gap-2">
+              <i data-lucide="calendar-check-2" class="w-5 h-5 text-emerald-400"></i>
+              Daily Reports Archive
+            </h3>
+            <p class="text-xs text-slate-400 mt-0.5">Auto-saves yesterday's full study, app &amp; routine report at midnight and resets timers fresh for each new day.</p>
+          </div>
+          <div class="owner-only flex flex-wrap items-center gap-2">
+            <button id="saveDailyReportNowBtn" type="button" class="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 text-xs font-bold transition flex items-center gap-1.5">
+              <i data-lucide="file-check" class="w-3.5 h-3.5"></i>
+              Save Today's Report
+            </button>
+            <button id="statsNewDayBtn" type="button" class="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/40 text-amber-200 text-xs font-bold transition flex items-center gap-1.5">
+              <i data-lucide="sunrise" class="w-3.5 h-3.5"></i>
+              Save &amp; Start New Day
+            </button>
+          </div>
+        </div>
+
+        <div id="dailyReportsList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
       </div>
     </section>
 
@@ -1511,10 +1548,26 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
         { id: 'minimal', label: 'Minimal Calm', desc: 'Soft focused studio glow' }
       ];
 
+      function getLocalDateKey(ts = Date.now()) {
+        const d = new Date(ts);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+      }
+
+      function formatReportDate(dateKey) {
+        if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return dateKey || 'Today';
+        const [y, m, d] = dateKey.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        return dt.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+      }
+
       function createDefaultState() {
         const now = Date.now();
         return {
           ownerName: "Yojashv's Hub",
+          activeDate: getLocalDateKey(now),
           statusId: 'study',
           moodId: 'locked',
           freeAt: 'Soon',
@@ -1536,7 +1589,8 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
           routine: [],
           history: [],
           messages: [],
-          visitorLog: []
+          visitorLog: [],
+          dailyReports: []
         };
       }
 
@@ -1730,6 +1784,7 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
               merged.apps = Array.isArray(byId.hub.apps) ? byId.hub.apps : [];
               merged.routine = Array.isArray(byId.hub.routine) ? byId.hub.routine : [];
               merged.history = Array.isArray(byId.hub.history) ? byId.hub.history : [];
+              merged.dailyReports = Array.isArray(byId.hub.dailyReports) ? byId.hub.dailyReports : [];
               merged.ownerPasscode = localPass;
               merged.supabaseUrl = localUrl;
               merged.supabaseAnonKey = localKey;
@@ -1755,6 +1810,7 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
             }
 
             try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+            checkAndRolloverNewDay(true);
             renderAll();
             if (!silent) showToast('Connected & synced live with Supabase!', 'success');
           } else if (!isVisitorMode) {
@@ -1828,13 +1884,119 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
         saveState('visitorLog');
       }
 
+      function isStateFromPreviousDay() {
+        const today = getLocalDateKey();
+        return !!(state.activeDate && state.activeDate !== today);
+      }
+
       function getCurrentStudySessionSec() {
         if (state.statusId !== 'study' || !state.studyStartedAt) return 0;
+        if (isStateFromPreviousDay()) return 0; // Never let yesterday's timer run over into a new day
+        const startedDate = getLocalDateKey(state.studyStartedAt);
+        if (startedDate !== getLocalDateKey()) return 0;
         return Math.max(0, Math.floor((Date.now() - state.studyStartedAt) / 1000));
       }
 
       function getTotalStudyTodaySec() {
+        if (isStateFromPreviousDay()) return 0;
         return (state.totalStudySecToday || 0) + getCurrentStudySessionSec();
+      }
+
+      function buildDailyReportSnapshot(reportDateKey) {
+        const dateKey = reportDateKey || state.activeDate || getLocalDateKey();
+        let studySec = state.totalStudySecToday || 0;
+        // If archiving a previous day while study was left running, cap at end of that day or max 4h extra
+        if (state.statusId === 'study' && state.studyStartedAt) {
+          const startedKey = getLocalDateKey(state.studyStartedAt);
+          if (startedKey === dateKey) {
+            const rawDiff = Math.max(0, Math.floor((Date.now() - state.studyStartedAt) / 1000));
+            studySec += (dateKey === getLocalDateKey()) ? rawDiff : Math.min(rawDiff, 4 * 3600);
+          }
+        }
+        const totalAppMin = (state.apps || []).reduce((s, a) => s + (a.totalMin || 0), 0);
+        const totalCheckins = (state.apps || []).reduce((s, a) => s + (a.checkins || 0), 0);
+        const topAppObj = (state.apps || []).slice().sort((a, b) => (b.totalMin || 0) - (a.totalMin || 0))[0];
+        const routineTotal = (state.routine || []).length;
+        const routineDone = (state.routine || []).filter((r) => r.done).length;
+        const goalSec = Math.max(60, (state.focusGoalMin || 60) * 60);
+        const effectiveFocusSec = Math.max(studySec, state.timerElapsedSec || 0);
+        const goalPct = Math.min(100, Math.round((effectiveFocusSec / goalSec) * 100));
+        const dayVisitors = (state.visitorLog || []).filter((v) => v.enteredAt && getLocalDateKey(v.enteredAt) === dateKey).length;
+
+        return {
+          id: 'rep_' + dateKey,
+          dateKey,
+          savedAt: Date.now(),
+          totalStudySec: studySec,
+          timerElapsedSec: state.timerElapsedSec || 0,
+          focusGoalMin: state.focusGoalMin || 60,
+          goalPct,
+          goalMet: goalPct >= 100,
+          totalAppMin,
+          totalCheckins,
+          topApp: topAppObj && topAppObj.totalMin > 0 ? `${topAppObj.name} (${formatMins(topAppObj.totalMin)})` : 'None',
+          routineDone,
+          routineTotal,
+          visitorsCount: dayVisitors,
+          appsBreakdown: (state.apps || []).filter((a) => (a.totalMin || 0) > 0).map((a) => ({ name: a.name, min: a.totalMin, color: a.color }))
+        };
+      }
+
+      function saveDailyReportToArchive(reportObj) {
+        if (!Array.isArray(state.dailyReports)) state.dailyReports = [];
+        const idx = state.dailyReports.findIndex((r) => r.dateKey === reportObj.dateKey);
+        if (idx >= 0) state.dailyReports[idx] = reportObj;
+        else state.dailyReports.unshift(reportObj);
+        state.dailyReports.sort((a, b) => (b.dateKey || '').localeCompare(a.dateKey || ''));
+        state.dailyReports = state.dailyReports.slice(0, 60);
+      }
+
+      function resetCountersForNewDay(todayKey, prevReport) {
+        if (prevReport && (prevReport.totalStudySec >= 300 || prevReport.timerElapsedSec >= 300 || prevReport.totalAppMin >= 15)) {
+          state.streakDays = (state.streakDays || 0) + 1;
+        }
+        state.activeDate = todayKey;
+        state.totalStudySecToday = 0;
+        state.studyStartedAt = state.statusId === 'study' ? Date.now() : null;
+        state.timerElapsedSec = 0;
+        state.timerRunning = false;
+        (state.apps || []).forEach((a) => {
+          a.totalMin = 0;
+          a.checkins = 0;
+        });
+        (state.routine || []).forEach((r) => {
+          r.done = false;
+        });
+      }
+
+      function checkAndRolloverNewDay(showNotice = true) {
+        const todayKey = getLocalDateKey();
+        if (!state.activeDate) {
+          state.activeDate = todayKey;
+          if (!isVisitorMode) saveState('full');
+          return false;
+        }
+        if (state.activeDate === todayKey) return false;
+        if (isVisitorMode) return false; // Wait for Owner to sync the rollover into Supabase
+
+        const oldDateKey = state.activeDate;
+        const hasAnyData = (state.totalStudySecToday || 0) > 0 || (state.timerElapsedSec || 0) > 0 ||
+          (state.apps || []).some((a) => (a.totalMin || 0) > 0) ||
+          (state.routine || []).some((r) => r.done) ||
+          (state.statusId === 'study' && state.studyStartedAt);
+
+        let archived = null;
+        if (hasAnyData) {
+          archived = buildDailyReportSnapshot(oldDateKey);
+          saveDailyReportToArchive(archived);
+        }
+        resetCountersForNewDay(todayKey, archived);
+        saveState('full');
+        if (showNotice) {
+          playChime();
+          showToast(`🌅 New Day (${formatReportDate(todayKey)})! Yesterday's report saved & timers reset.`, 'success');
+        }
+        return true;
       }
 
       // Audio Engine
@@ -2259,6 +2421,7 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
           playSecretDoorUnlockFX();
           if (window.confetti) confetti({ particleCount: 90, spread: 70, origin: { y: 0.55 } });
           showToast('Secret Door Unlocked — Welcome Yojashv (Owner Power Active)!', 'success');
+          checkAndRolloverNewDay(true);
           renderAll();
         } else {
           const err = document.getElementById('secretDoorError');
@@ -2499,9 +2662,59 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
         const topApp = state.apps.slice().sort((a, b) => (b.totalMin || 0) - (a.totalMin || 0))[0];
         document.getElementById('statsSummaryCards').innerHTML = `
           <div class="tilt-card rounded-2xl p-5"><p class="text-xs font-bold uppercase tracking-wider text-slate-400">Total Logged Today</p><p class="text-2xl font-extrabold font-mono text-white mt-1">${formatMins(totalMin)}</p></div>
-          <div class="tilt-card rounded-2xl p-5"><p class="text-xs font-bold uppercase tracking-wider text-slate-400">Total Check-Ins</p><p class="text-2xl font-extrabold font-mono text-cyan-300 mt-1">${totalCheckins}</p></div>
-          <div class="tilt-card rounded-2xl p-5"><p class="text-xs font-bold uppercase tracking-wider text-slate-400">Top App Today</p><p class="text-2xl font-extrabold text-indigo-300 mt-1">${topApp ? escapeHtml(topApp.name) : '—'}</p></div>
+          <div class="tilt-card rounded-2xl p-5"><p class="text-xs font-bold uppercase tracking-wider text-slate-400">Total Study Today</p><p class="text-2xl font-extrabold font-mono text-emerald-300 mt-1">${formatHMS(getTotalStudyTodaySec())}</p></div>
+          <div class="tilt-card rounded-2xl p-5"><p class="text-xs font-bold uppercase tracking-wider text-slate-400">Top App (${totalCheckins} check-ins)</p><p class="text-2xl font-extrabold text-indigo-300 mt-1 truncate">${topApp && topApp.totalMin > 0 ? escapeHtml(topApp.name) : '—'}</p></div>
         `;
+        renderDailyReportsList();
+      }
+
+      function renderDailyReportsList() {
+        const listEl = document.getElementById('dailyReportsList');
+        if (!listEl) return;
+        const todayLive = buildDailyReportSnapshot(getLocalDateKey());
+        const saved = Array.isArray(state.dailyReports) ? state.dailyReports : [];
+        const allCards = [Object.assign({ isLiveToday: true }, todayLive)].concat(
+          saved.filter((r) => r.dateKey !== todayLive.dateKey)
+        );
+
+        listEl.innerHTML = allCards.map((r) => {
+          const breakdownHtml = (r.appsBreakdown && r.appsBreakdown.length > 0)
+            ? `<div class="flex flex-wrap gap-1.5 mt-2.5">${r.appsBreakdown.map((a) => `<span class="px-2 py-0.5 rounded-md bg-white/6 border border-white/10 text-[10px] font-semibold text-slate-200 flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full" style="background:${a.color || '#6366f1'}"></span>${escapeHtml(a.name)}: ${formatMins(a.min)}</span>`).join('')}</div>`
+            : '';
+          return `
+            <div class="rounded-2xl p-4 border ${r.isLiveToday ? 'bg-indigo-500/12 border-cyan-400/40' : 'bg-slate-950/65 border-white/10'} space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-extrabold text-white">${escapeHtml(formatReportDate(r.dateKey))}</span>
+                  ${r.isLiveToday ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/35">LIVE TODAY</span>' : ''}
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${r.goalMet ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35' : 'bg-white/8 text-slate-300'}">${r.goalMet ? '🏆 Goal Met' : `${r.goalPct || 0}% Goal`}</span>
+                  ${(!r.isLiveToday && !isVisitorMode) ? `<button type="button" data-delete-report="${r.dateKey}" class="p-1 rounded-lg bg-white/5 hover:bg-rose-500/25 text-slate-400 hover:text-rose-300 transition" title="Delete report"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}
+                </div>
+              </div>
+              <div class="grid grid-cols-3 gap-2 pt-1">
+                <div class="rounded-xl bg-slate-950/70 border border-white/8 p-2.5">
+                  <p class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Study Time</p>
+                  <p class="text-sm font-extrabold font-mono text-emerald-300 mt-0.5">${formatHMS(r.totalStudySec || 0)}</p>
+                </div>
+                <div class="rounded-xl bg-slate-950/70 border border-white/8 p-2.5">
+                  <p class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Apps Logged</p>
+                  <p class="text-sm font-extrabold font-mono text-cyan-300 mt-0.5">${formatMins(r.totalAppMin || 0)}</p>
+                </div>
+                <div class="rounded-xl bg-slate-950/70 border border-white/8 p-2.5">
+                  <p class="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Routine</p>
+                  <p class="text-sm font-extrabold font-mono text-amber-300 mt-0.5">${r.routineDone || 0}/${r.routineTotal || 0}</p>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400 pt-1">
+                <span>Top App: <strong class="text-slate-200">${escapeHtml(r.topApp || 'None')}</strong></span>
+                <span>Visitors: <strong class="text-cyan-200">${r.visitorsCount || 0}</strong> · Check-ins: <strong class="text-indigo-200">${r.totalCheckins || 0}</strong></span>
+              </div>
+              ${breakdownHtml}
+            </div>
+          `;
+        }).join('');
       }
 
       function renderChatMessages() {
@@ -2798,6 +3011,9 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
                 supabaseUpsertRow('visitors', state.visitorLog || []);
               }
             }
+          }
+          if (!isVisitorMode && state.activeDate && state.activeDate !== getLocalDateKey()) {
+            if (checkAndRolloverNewDay(true)) renderAll();
           }
           if (state.statusId === 'study' && state.studyStartedAt) {
             const studySessEl = document.getElementById('liveStudySessionText');
@@ -3177,6 +3393,13 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
             return;
           }
 
+          const delRep = e.target.closest('[data-delete-report]');
+          if (delRep && !isVisitorMode) {
+            state.dailyReports = (state.dailyReports || []).filter((r) => r.dateKey !== delRep.dataset.deleteReport);
+            saveState('full'); showToast('Daily report deleted', 'info'); renderAll();
+            return;
+          }
+
           const delHist = e.target.closest('[data-delete-history]');
           if (delHist && !isVisitorMode) {
             state.history = state.history.filter((h) => h.id !== delHist.dataset.deleteHistory);
@@ -3306,8 +3529,43 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
 
         document.getElementById('resetStatusTimerBtn').addEventListener('click', () => {
           if (isVisitorMode) return;
-          state.timerElapsedSec = 0; state.timerRunning = false; saveState();
+          state.timerElapsedSec = 0; state.timerRunning = false; saveState('full');
           showToast('Focus timer reset', 'info'); renderHome(); if (window.lucide) lucide.createIcons();
+        });
+
+        document.getElementById('resetStudyTimerBtn').addEventListener('click', () => {
+          if (isVisitorMode) return;
+          state.totalStudySecToday = 0;
+          state.studyStartedAt = state.statusId === 'study' ? Date.now() : null;
+          state.activeDate = getLocalDateKey();
+          saveState('full');
+          playTone(420, 0.1);
+          showToast("Today's study timer reset to 00:00:00", 'info');
+          renderAll();
+        });
+
+        function handleManualNewDayReset() {
+          if (isVisitorMode) return;
+          const report = buildDailyReportSnapshot(state.activeDate || getLocalDateKey());
+          saveDailyReportToArchive(report);
+          resetCountersForNewDay(getLocalDateKey(), report);
+          saveState('full');
+          playDoorUnlockChord();
+          if (window.confetti) confetti({ particleCount: 70, spread: 65, origin: { y: 0.6 } });
+          showToast(`🌅 Saved ${formatReportDate(report.dateKey)} Daily Report & reset everything for a new day!`, 'success');
+          renderAll();
+        }
+        document.getElementById('startNewDayBtn').addEventListener('click', handleManualNewDayReset);
+        document.getElementById('statsNewDayBtn').addEventListener('click', handleManualNewDayReset);
+
+        document.getElementById('saveDailyReportNowBtn').addEventListener('click', () => {
+          if (isVisitorMode) return;
+          const report = buildDailyReportSnapshot(getLocalDateKey());
+          saveDailyReportToArchive(report);
+          saveState('full');
+          playChime();
+          showToast(`Saved Daily Report for ${formatReportDate(report.dateKey)}!`, 'success');
+          renderAll();
         });
 
         document.getElementById('completeGoalBtn').addEventListener('click', () => {
@@ -3448,6 +3706,7 @@ create policy "skyra_public_write" on public.skyra_hub for all using (true) with
 
       // Boot
       initState();
+      checkAndRolloverNewDay(false);
       bindEvents();
       renderAll();
       startTicker();
